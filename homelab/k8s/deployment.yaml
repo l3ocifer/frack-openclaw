@@ -70,37 +70,17 @@ spec:
               mkdir -p /workspace /agent-state
               cp -f /persona/*.md /workspace/ 2>/dev/null || true
               ls -la /workspace
-              # Per-agent auth-profiles.json — flat provider->credential map.
-              # We point both `litellm` (catalog provider) and `openai`
-              # (default-fallback provider in OpenClaw's built-in agent
-              # runtime) at the same LiteLLM endpoint so every model the
-              # built-in catalog references — including `claude-opus-4-6`
-              # and `gpt-5.5` — is served by our cluster proxy.
+              # Refuse implicit provider discovery and alternate model choices.
+              # model config is mirrored from the persona ConfigMap for the agent dir.
               cat > /agent-state/auth-profiles.json <<JSON
               {
                 "litellm": {
                   "type": "api_key",
                   "apiKey": "${LITELLM_API_KEY}",
                   "baseUrl": "http://litellm.inference.svc.cluster.local:4000/v1"
-                },
-                "openai": {
-                  "type": "api_key",
-                  "apiKey": "${LITELLM_API_KEY}",
-                  "baseUrl": "http://litellm.inference.svc.cluster.local:4000/v1"
                 }
               }
               JSON
-              # Per-agent models.json — register the LiteLLM model
-              # catalog so the agent can pick chat/long/agent-quality without
-              # relying on the global model catalog. Fleet default is
-              # `chat`; long/agent-quality are opt-in only so a wedged long
-              # backend cannot hang normal agent work.
-              # contextWindow values mirror max_input_tokens in the
-              # in-cluster LiteLLM config (40-litellm-config.yaml).
-              # 2026-09-12 paradigm: the frontier entry below was renamed to
-              # `agent-quality` (GLM-5.3) -- `frontier` is no longer in this
-              # agent's LiteLLM key allowlist; SOTA/frontier subscriptions
-              # now orchestrate only.
               cat > /agent-state/models.json <<JSON
               {
                 "providers": {
@@ -110,15 +90,9 @@ spec:
                     "apiKey": "${LITELLM_API_KEY}",
                     "request": { "allowPrivateNetwork": true },
                     "models": [
-                      {"id":"chat","name":"LiteLLM chat (vllm-chat / Qwen3.5 27B AWQ)","contextWindow":20480,"maxTokens":4096,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}},
-                      {"id":"long","name":"LiteLLM long (vllm-long / Qwen3.5 9B AWQ + DeltaNet)","contextWindow":262144,"maxTokens":8192,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}},
-                      {"id":"agent-quality","name":"LiteLLM agent-quality (GLM-5.3, opt-in, was frontier)","contextWindow":65536,"maxTokens":8192,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}
+                      {"id":"worker-thebeast-private-agent","name":"Homelab private worker","contextWindow":65536,"maxTokens":8192,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}
                     ]
                   }
-                },
-                "defaults": {
-                  "primary": "litellm/chat",
-                  "fallbacks": []
                 }
               }
               JSON
@@ -239,6 +213,8 @@ spec:
           env:
             - name: AGENT_NAME
               value: "Frack"
+            # During the pilot, only the authenticated fleet bus should wake the agent.
+            - { name: OPENCLAW_SKIP_CHANNELS, value: "1" }
             - name: AGENT_ID
               value: "frack"
             # Point OpenClaw at the WRITABLE copy of the persona config

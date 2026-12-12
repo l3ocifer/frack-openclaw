@@ -23,7 +23,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             test "$SOURCE" = "$GITHUB_REPOSITORY"
           fi
-          apk add --no-cache git nodejs
+          apk add --no-cache git nodejs curl
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -47,4 +47,7 @@ jobs:
               exit 0
             fi
           fi
-          docker build --tag "homelab-build-check:$HEAD_SHA" --file homelab/Dockerfile .
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          sh homelab/image/prepare-release.sh "$scratch/context"
+          docker build --platform linux/amd64 --tag "homelab-build-check:$HEAD_SHA" "$scratch/context"

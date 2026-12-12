@@ -43,23 +43,26 @@ frack-openclaw/                      ← repo root (this fork)
     └── README.md
 ```
 
-## Deploying
+## Release delivery
 
-ArgoCD's `frack` Application in
-[`l3ocifer/homelab/argocd/apps/agents.yaml`](https://github.com/l3ocifer/homelab/blob/main/argocd/apps/agents.yaml)
-points at this repo's `homelab/k8s` path. Push to `main` →
-GitHub Actions builds + pushes
-`ghcr.io/l3ocifer/frack-openclaw:latest` → ArgoCD Image Updater rolls
-the Deployment.
+Forgejo builds the upstream stable release from a SHA-256-verified source archive.
+`homelab/image/prepare-release.sh` applies the small A2A patch, then appends the
+homelab tools and configuration validation to the release Dockerfile. Both the
+PR check and main publisher use that same context. Argo CD owns the image
+deployment. The checked-in workload remains at zero replicas.
 
-## Building locally
+To inspect or test a prepared context, run the command below with a path that
+does not yet exist. Pass a second argument to use a cached archive with the
+same checksum.
 
-```bash
-git clone --recurse-submodules git@github.com:l3ocifer/frack-openclaw.git
-cd frack-openclaw
-docker build -f homelab/Dockerfile \
-  -t ghcr.io/l3ocifer/frack-openclaw:latest .
+```sh
+sh homelab/image/prepare-release.sh /tmp/openclaw-release-context
 ```
+
+On a release update, use the official stable tag's full commit ID and verified
+archive digest. Adjust `homelab/image/openclaw-release.patch` for that release,
+and let the PR build validate the final configuration and A2A fixture before
+publishing. A change to the old fork source does not change the release image.
 
 ## Frack's persona, in 30 seconds
 

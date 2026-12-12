@@ -8,176 +8,32 @@
   // The MacBook keeps `openclaw` installed as a thin client only.
 
   models: {
-    mode: "merge",
+    mode: "replace",
     providers: {
-      // Override the built-in `openai` provider so the OpenClaw embedded
-      // harness — which falls back to `openai/gpt-5.5` for skill creation,
-      // commit-message synthesis, etc. when the agentRuntime is left
-      // unspecified — routes through the same LiteLLM gateway as the
-      // main agent. Without this override the embedded run hits
-      // api.openai.com directly with our LITELLM_API_KEY -> 401.
-      //
-      // 2026-09-12 paradigm: the `gpt-5.5 -> chat` model_group_alias was
-      // removed from the cluster LiteLLM config 2026-08-22 (real `gpt-*`
-      // model names now route to REAL OpenAI there, not vllm-chat) and
-      // `gpt-5.5` is not in this agent's LiteLLM key allowlist at all.
-      // The local catalog id below is now literally `chat` so the
-      // embedded-harness's implicit default resolves straight to the
-      // fleet default model, matching the homelab-main guidance
-      // ("OpenClaw codex-provider should point at chat directly").
-      openai: {
-        baseUrl: "http://litellm.inference.svc.cluster.local:4000/v1",
-        apiKey: { source: "env", provider: "default", id: "OPENAI_API_KEY" },
-        api: "openai-completions",
-        // Cluster-internal LiteLLM resolves to a private Service IP; the
-        // model-fetch SSRF guard blocks private/internal targets unless we
-        // opt in for this operator-controlled endpoint. Without this the
-        // embedded harness fails every call with SsrFBlockedError.
-        request: { allowPrivateNetwork: true },
-        models: [
-          {
-            // 2026-09-12 paradigm: was id "gpt-5.5" (removed LiteLLM alias,
-            // now routes to real OpenAI there). Points directly at `chat`.
-            id: "chat",
-            name: "Embedded harness fallback — LiteLLM chat (vllm-chat / Qwen3.6-27B AWQ-INT4)",
-            reasoning: false,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 32768,
-            maxTokens: 8192,
-          }
-        ]
-      },
       litellm: {
         baseUrl: "http://litellm.inference.svc.cluster.local:4000/v1",
         apiKey: { source: "env", provider: "default", id: "LITELLM_API_KEY" },
         api: "openai-completions",
-        // See note on the openai provider above — allow the SSRF guard to
-        // reach the cluster-internal LiteLLM Service (private ClusterIP).
         request: { allowPrivateNetwork: true },
         models: [
           {
-            id: "chat",
-            name: "Frack default chat (vllm-chat / Qwen3.6-27B AWQ-INT4)",
-            reasoning: false,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            // 40000 (was 32768): the embedded harness mid-turn precheck pins its
-            // reserve at 16384 (sourced from settings.json, NOT openclaw.json —
-            // verified live 2026-06-25), and minPromptBudget=8000, so the prompt
-            // budget = contextWindow - 16384. Frack's base system prompt (SOUL +
-            // TOOLS + HEARTBEAT + skills) measures ~21.7K estimated tokens
-            // (SAFETY_MARGIN 1.2 over ~18K actual), so the prior 32768 left only
-            // 16384 budget and EVERY turn — even messages=0 heartbeats and a2a
-            // missions — failed the precheck ("Context overflow ... (precheck)")
-            // and never reached the model. 40000 yields budget=23616 > the ~21.7K
-            // base. Upper bound is set by the real backend: at the compaction
-            // threshold the actual request is (40000-16384)/1.2 + 4096 = 23776,
-            // which stays under vllm-chat max_model_len 24576 (the declared
-            // contextWindow is client-side accounting only; it is never sent to
-            // the backend). Valid window for chat is therefore [38070, 40960);
-            // 40000 sits in it. Heavier/longer work should opt into `long`.
-            contextWindow: 40000,
-            maxTokens: 4096,
-          },
-          {
-            id: "long",
-            name: "Long context (vllm-long / Qwen3.5 9B AWQ + DeltaNet, 262K)",
-            reasoning: false,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 262144,
-            maxTokens: 8192,
-          },
-          {
-            // 2026-09-12 paradigm: was id "frontier" (llamacpp-blade Qwen3-Coder
-            // 480B). `frontier` is no longer in this agent's LiteLLM key
-            // allowlist -- SOTA/frontier subscriptions now orchestrate only.
-            // Points at `agent-quality` (CheaperInference GLM-5.3, thinking on,
-            // the "when it must be smarter" paid backstop rung) via LiteLLM.
-            id: "agent-quality",
-            name: "Frontier (now GLM-5.3 via LiteLLM agent-quality, opt-in)",
+            id: "worker-thebeast-private-agent",
+            name: "Homelab private worker",
             reasoning: true,
             input: ["text"],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             contextWindow: 65536,
             maxTokens: 8192,
           },
-          {
-            id: "embed",
-            name: "LiteLLM embed (tei-embed)",
-            reasoning: false,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 8192,
-          },
-          {
-            id: "rerank",
-            name: "LiteLLM rerank (tei-rerank)",
-            reasoning: false,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 8192,
-          },
-
-          // ─── Claude Max (via household claude-bridge) ──────────────
-          // Tier-4 budget share: 12% of weekly Claude pool. Frack runs
-          // the production business; the budget is meant for cases
-          // where customer-facing wording, financial calculations, or
-          // policy-sensitive replies need the bigger model:
-          //   - draft replies to escalated customer emails
-          //   - quarterly financial summary / tax-prep extracts
-          //   - changelog/release-notes synthesis across many PRs
-          // Routine ops stays on `chat`. Bridge policy enforces both
-          // the household 7-day quota and Frack's 12% share. The agent
-          // may choose any Claude Code model at call time via
-          // claude-code/<cli-model>; on 429 LiteLLM falls back locally.
-          {
-            id: "claude-sonnet-max",
-            name: "Claude Sonnet 4.6 via household Max subscription",
-            reasoning: true,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 200000,
-            maxTokens: 8192,
-          },
-          {
-            id: "claude-opus-max",
-            name: "Claude Opus 4.7 via household Max subscription",
-            reasoning: true,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 200000,
-            maxTokens: 8192,
-          },
-          {
-            id: "claude-code/*",
-            name: "Claude Code model selected at call time",
-            reasoning: true,
-            input: ["text"],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 200000,
-            maxTokens: 8192,
-          }
-        ]
-      }
-    }
+        ],
+      },
+    },
   },
 
   agents: {
     defaults: {
-      model: {
-        // Fleet default: chat (vllm-chat / Qwen3.5 27B AWQ on thebeast).
-        // Long/frontier are opt-in per-task only; do not auto-fallback to
-        // long because a wedged long backend can hang normal agent work.
-        primary: "litellm/chat",
-        fallbacks: [],
-      },
-      // NOTE: previous `agentRuntime: { defaults: {...} }` was rejected
-      // (AgentRuntimePolicySchema only accepts {id, fallback}). The main
-      // model.primary above ("litellm/chat") is what the embedded
-      // harness now uses, since OpenClaw inherits the agent's model
-      // when no per-runtime override exists.
+      model: { primary: "litellm/worker-thebeast-private-agent", fallbacks: [] },
+      models: { "litellm/worker-thebeast-private-agent": {} },
       workspace: "/root/.openclaw/workspace",
       // `reserveTokens` / `reserveTokensFloor` were removed here 2026-07-26.
       // Upstream retired both (the projection-reserve mechanism they fed is
@@ -190,91 +46,27 @@
       // `compaction.keepRecentTokens` is the modern knob.
       compaction: { mode: "safeguard" },
       contextPruning: { mode: "cache-ttl", ttl: "1h" },
-      maxConcurrent: 4,
+      maxConcurrent: 1,
       thinkingDefault: "low",
-      heartbeat: {
-        // Schedule: :10 and :40 (offset from Frick :00/:30 and Sancho :20/:50).
-        // The actual cron offset is enforced by the gateway's cron runner;
-        // this block only sets the cadence + target string.
-        every: "30m",
-        target: "last",
-      },
-      // `memorySearch` lived here until 2026-07-26; upstream moved the owner to
-      // the root as `memory.search`, which is where it now lives in this file.
+      heartbeat: { every: "0m" },
     },
-    list: [
-      {
-        id: "main",
+    entries: {
+      main: {
         default: true,
         identity: {
           name: "Frack",
           theme: "business operator — runs the 12 production apps + customer ops + social + finance",
           emoji: "💼",
         },
-      }
-    ],
-  },
-
-  // Memory search / embeddings.
-  //
-  // 2026-07-26: this was `agents.defaults.memorySearch`. Upstream moved the
-  // owner to ROOT `memory.search` (per-agent overrides now live at
-  // agents.entries.<id>.memory.search, and `agents.defaults` no longer accepts
-  // it at all) and made the object strict, so the old placement crash-looped
-  // the gateway with "Unrecognized key" — puck hit this first on the new image.
-  // Three sub-blocks are gone with no replacement and were dropped rather than
-  // translated: `store.driver` (sqlite is the only driver), the whole `sync`
-  // block (watch / debounce / onSessionStart / onSearch are no longer
-  // configurable — indexing is driven internally), and `query.hybrid` (hybrid
-  // retrieval is always on; `query` now only takes maxResults and minScore).
-  memory: {
-    search: {
-      enabled: true,
-      sources: ["memory", "sessions"],
-      // Multi-graph: own graph (RW), Leo's PKM (R+restricted W),
-      // siblings R-only. Mounted via hostPath on thebeast.
-      extraPaths: [
-        "/data/graphs/frack/pages/ai-memory",
-        "/data/graphs/frack/journals",
-        "/data/graphs/frack/pages",
-        "/data/graphs/leo/pages",
-        "/data/graphs/leo/journals",
-        "/data/graphs/frick/pages/ai-memory",
-        "/data/graphs/frick/journals",
-        "/data/graphs/sancho/pages/ai-memory",
-        "/data/graphs/sancho/journals",
-      ],
-      // Embedding provider — point `remote.baseUrl` at LiteLLM's
-      // OpenAI-compatible /v1 endpoint and use the `embed` model.
-      //
-      // `provider` is an embedding-provider ID, and "remote" is no longer one.
-      // It loaded silently but resolved to nothing, and the gateway logged
-      // "no loaded plugin registered a memory embedding provider that can serve
-      // 'remote'. Semantic memory recall will fall back to keyword/FTS-only
-      // search" — i.e. embeddings were quietly off (caught on puck).
-      // "openai-compatible" is the core adapter (registered unconditionally,
-      // not plugin-gated), and it prefers the explicit `remote` block below over
-      // any models.providers entry, so LiteLLM stays the embedding endpoint.
-      provider: "openai-compatible",
-      remote: {
-        baseUrl: "http://litellm.inference.svc.cluster.local:4000/v1",
-        apiKey: { source: "env", provider: "default", id: "LITELLM_API_KEY" },
-      },
-      model: "embed",
-      // "local" still resolves (llama-cpp plugin) — the gateway warned about
-      // `provider` only, not `fallback`.
-      fallback: "local",
-      local: {
-        modelPath: "hf:ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf",
-      },
-      // Vector store lives in the agent's database; `store.path` was dropped
-      // upstream earlier and `store.driver` now too. Session memory still
-      // lives in the postgres `frack_memory` schema via DATABASE_URL.
-      store: {
-        vector: { enabled: true },
       },
     },
   },
+
+  // Keep existing memory files and database. The local-only pilot does not run semantic indexing.
+  memory: { search: { enabled: false } },
+
+  // The first rollout accepts one explicit handoff without background or catch-up jobs.
+  cron: { enabled: false },
 
   tools: {
     profile: "full",  // schema enum: minimal|coding|messaging|full. Frack runs production.

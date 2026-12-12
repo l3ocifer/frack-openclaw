@@ -1,0 +1,45 @@
+--- a/src/gateway/server-runtime-state.ts
++++ b/src/gateway/server-runtime-state.ts
+@@ -40,6 +40,7 @@
+ import type { ControlUiRootState } from "./server-control-ui-root.js";
+ import { attachGatewayUpgradeHandler } from "./server-http-upgrades.js";
+ import { createGatewayHttpServer, getGatewayHttpRequestHandler } from "./server-http.js";
++import { createA2aIngressHandler } from "./server-a2a-ingress.js";
+ import type { GatewayRequestContext } from "./server-methods/types.js";
+ import type { HookClientIpConfig, HooksRequestHandler } from "./server/hooks-request-handler.js";
+ import { listenGatewayHttpServer } from "./server/http-listen.js";
+@@ -187,7 +188,13 @@
+       ),
+     ));
+   };
++  const handleA2aRequest = createA2aIngressHandler({
++    getGatewayRequestContext: () => params.getGatewayRequestContext?.(),
++  });
+   const handleHooksRequest: HooksRequestHandler = async (req, res) => {
++    if (await handleA2aRequest(req, res)) {
++      return true;
++    }
+     const hooksConfig = params.hooksConfig();
+     if (!hooksConfig) {
+       return false;
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -301,17 +301,7 @@
+       acl ca-certificates curl e2fsprogs git hostname libgomp1 lsof openssh-client openssl procps psmisc python3 tini && \
+     update-ca-certificates
+
+-# Keep npm as an operator-facing capability while replacing the base image's
+-# bundled CLI dependency tree with the current release. The published package
+-# omits its dev tools, so hide their metadata during the script-free refresh.
+-RUN npm install --global npm@latest && \
+-    npm_dir="$(npm root --global)/npm" && \
+-    cp "$npm_dir/package.json" /tmp/npm-package.json && \
+-    node -e 'const fs = require("node:fs"); const file = process.argv[1]; const packageJson = JSON.parse(fs.readFileSync(file, "utf8")); delete packageJson.devDependencies; fs.writeFileSync(file, `${JSON.stringify(packageJson, null, 2)}\n`);' "$npm_dir/package.json" && \
+-    npm update --prefix "$npm_dir" --omit=dev --ignore-scripts --no-audit --no-fund && \
+-    mv /tmp/npm-package.json "$npm_dir/package.json" && \
+-    npm cache clean --force
+-
++# Use the npm included in the digest-pinned Node image.
+ RUN chown node:node /app
+ # The image owns this installation: `openclaw update` names the image update instead of
+ # replacing code in a container layer that recreation discards.

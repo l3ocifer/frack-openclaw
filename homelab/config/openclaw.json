@@ -44,15 +44,12 @@
       // The lever that actually makes turns fit is the chat model's
       // contextWindow (see below); if prompt-budget starvation returns,
       // `compaction.keepRecentTokens` is the modern knob.
-      compaction: { mode: "safeguard" },
       contextPruning: { mode: "cache-ttl", ttl: "1h" },
       maxConcurrent: 1,
       thinkingDefault: "low",
-      heartbeat: { every: "0m" },
     },
     entries: {
       main: {
-        default: true,
         identity: {
           name: "Frack",
           theme: "business operator — runs the 12 production apps + customer ops + social + finance",

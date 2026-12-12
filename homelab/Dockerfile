@@ -53,10 +53,11 @@ RUN curl -fsSL https://github.com/stripe/stripe-cli/releases/download/v1.21.8/st
  && tar -xzf /tmp/stripe.tar.gz -C /usr/local/bin stripe \
  && rm /tmp/stripe.tar.gz
 
-# Preserve paths used by the gateway, migration init container, and state PVC.
-COPY --from=build /app/src/agents/templates /app/src/agents/templates
+# The upstream runtime already includes docs/reference/templates, the release's
+# workspace template source. Keep the gateway and migration container's paths.
 WORKDIR /opt
-RUN mv /app /opt/openclaw \
+RUN test -s /app/docs/reference/templates/AGENTS.md \
+ && mv /app /opt/openclaw \
  && ln -s /opt/openclaw /app \
  && mkdir -p /root/.openclaw/workspace /root/.openclaw/skills /data
 

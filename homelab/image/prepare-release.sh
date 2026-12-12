@@ -5,6 +5,12 @@ root="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 context="${1:?usage: prepare-release.sh NEW_CONTEXT_DIR [RELEASE_ARCHIVE]}"
 commit=0f68edcaed4adacaf1ce2df4d887bf603949b664
 sha256=858b7cfff3c2d27149f4f6b3adee5ad37d554320848359193d090aa791edd43b
+# Validate all four helper pins before downloading the release or starting BuildKit.
+if ! grep -Eo '[[:xdigit:]]{48,}' "$root/homelab/Dockerfile" |
+  awk 'length != 64 { exit 1 } END { if (NR != 4) exit 1 }'; then
+  echo 'Expected four SHA-256 helper pins in homelab/Dockerfile' >&2
+  exit 1
+fi
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 archive="${2:-$scratch/source.tar.gz}"

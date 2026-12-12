@@ -16,7 +16,7 @@ RUN apt-get update \
 ARG KUBECTL_VERSION=v1.34.0
 RUN curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
       -o /usr/local/bin/kubectl \
- && echo 'cfda68cba5848bc3b6c6135ae2f20ba2c78de20059f68789c090166d6abc3e2cc  /usr/local/bin/kubectl' | sha256sum -c - \
+ && echo 'cfda68cba5848bc3b6c6135ae2f20ba2c78de20059f68789c090166d6abc3e2c  /usr/local/bin/kubectl' | sha256sum -c - \
  && chmod +x /usr/local/bin/kubectl
 
 # Bitwarden CLI (`bw`) for the credential-lookup skill — talks to
